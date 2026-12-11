@@ -39,10 +39,19 @@ function bSays(m, delay = 1400) {
     S.lastB = m.text;
     // the extension reads this message: emotion + reply suggestions
     PR.set('session', { analysis: { pending: true, message: m.text } });
-    setTimeout(() => PR.set('session', { analysis: {
-      engine: 'demo', message: m.text, emotion: m.emotion, guess: m.guess, also: m.also, tags: m.tags, suggestions: m.sugg, time: Date.now(),
-    } }), 700);
+    readB(m);
   }, delay);
+}
+// read B's message with the extension's local model; the scripted reading is only a fallback if the model can't load
+async function readB(m) {
+  const t0 = Date.now();
+  let r = null;
+  try { r = window.LocalModel && await window.LocalModel.reading(m.text); } catch (e) { console.warn('[local model]', e); }
+  const a = r ? { engine: 'local', ...r } : { engine: 'demo', emotion: m.emotion, guess: m.guess, also: m.also, tags: m.tags, suggestions: m.sugg };
+  setTimeout(() => {
+    if (PR.store.session.analysis && PR.store.session.analysis.message !== m.text) return;   // a newer message is already being read
+    PR.set('session', { analysis: { ...a, message: m.text, time: Date.now() } });
+  }, Math.max(0, 700 - (Date.now() - t0)));
 }
 function nextB() {
   if (!S.scene) return;
@@ -52,12 +61,24 @@ function nextB() {
 function send() {
   const t = input.value.trim(); if (!t) return;
   addMsg('a', t);
+  dropSent(t);
   input.value = ''; tr.peak = tr.last = ''; tr.deleting = false; clearTimeout(tr.idle);
   setTone('');
   tick(1);
   if (S.auto && S.scene) { const list = STORY[S.scene].replies; if (S.replyIdx < list.length) bSays(list[S.replyIdx++], 1800); }
 }
 $('#send').onclick = send;
+// same as the extension: sending almost the same words as a draft saved in the last 5 minutes means it was said after all
+const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+function similar(a, b) {
+  if (/[\u4e00-\u9fff]/.test(a + b)) { const A = new Set(a.replace(/\s/g, '')), B = new Set(b.replace(/\s/g, '')); return [...A].filter(x => B.has(x)).length / Math.max(A.size, 1); }
+  const A = words(a), B = new Set(words(b)); return A.filter(x => B.has(x)).length / Math.max(A.length, 1);
+}
+function dropSent(text) {
+  const drafts = PR.store.local.drafts;
+  const keep = drafts.filter(d => !(d.status === 'open' && Date.now() - d.real < 300000 && similar(d.text, text) >= 0.8));
+  if (keep.length !== drafts.length) PR.set('local', { drafts: keep });
+}
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
 
 function startScene(n, hold) {
@@ -122,9 +143,16 @@ function saveDraft(text, how) {
   PR.set('local', { drafts: [...drafts, d] });
   const sv = $('#saved'); sv.classList.add('on'); clearTimeout(sv._t); sv._t = setTimeout(() => sv.classList.remove('on'), 1600);
 }
+// suggestions inserted from the side panel are not your own words: replacing or deleting them is never a draft
+const suggested = [];
+const squash = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+const fromSuggestion = (t) => { t = squash(t); return suggested.some(sg => t === sg || (t.includes(sg) && sg.length >= t.length * 0.7)); };
+const minRemoved = (t) => /[\u4e00-\u9fff]/.test(t) ? 3 : 8;
 function commit() {
-  const removed = tr.peak.length - tr.last.length;
-  if (tr.peak.trim().length >= 2 && (tr.last.trim() === '' || removed >= Math.max(3, tr.peak.length * .3))) saveDraft(tr.peak, removed >= tr.peak.length / 2 ? 'deleted' : 'rewritten');
+  const removed = tr.peak.length - tr.last.length, keep = tr.peak.trim();
+  // same rule as the extension: enough removed, and either the box cleared or close to half deleted
+  if (!fromSuggestion(keep) && keep.length >= 4 && removed >= minRemoved(keep) && (tr.last.trim() === '' || removed >= tr.peak.length * 0.4))
+    saveDraft(tr.peak, removed >= tr.peak.length / 2 ? 'deleted' : 'rewritten');
   tr.peak = tr.last; tr.deleting = false;
 }
 function onInput() {
@@ -140,9 +168,12 @@ input.addEventListener('input', onInput);
 input.addEventListener('compositionstart', () => { tr.composing = true; });
 input.addEventListener('compositionend', () => { tr.composing = false; setTimeout(onInput, 0); });
 
-// a suggestion was clicked in the side panel: keep the original as a draft, replace it with the suggestion
+// a suggestion was clicked in the side panel: keep your own words as a draft, then put the suggestion in the box
 function replaceInput(text) {
-  if (input.value.trim()) saveDraft(input.value, 'replaced by a suggestion');
+  const cur = input.value.trim();
+  if (cur.length >= 4 && !fromSuggestion(cur)) saveDraft(cur, 'replaced by a suggestion');
+  suggested.push(squash(text)); if (suggested.length > 20) suggested.shift();
+  clearTimeout(tr.idle); tr.deleting = false;
   input.value = text; tr.peak = tr.last = text; setTone(text); input.focus();
 }
 

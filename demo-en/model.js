@@ -1,11 +1,11 @@
 // The extension's real local emotion model, running in the demo page.
-// What you type in the demo chat box is read by the same model and rules as the extension
-// (multilingual-e5-small + nearest labelled examples). The model (~130 MB) is downloaded
+// B's messages and what you type are read by the same model and rules as the extension
+// (multilingual-e5-small + nearest labelled examples + a small neural network). The model (~130 MB) is downloaded
 // once from Hugging Face and then cached by the browser; until it is ready, the demo
 // falls back to a simple keyword check.
 import { pipeline, env } from '../extension/vendor/transformers.js';
 import { loadRefs, rank } from '../extension/lib/knn.js';
-import { toTone } from '../extension/lib/reading.js';
+import { toTone, toReading } from '../extension/lib/reading.js';
 
 const base = new URL('../extension/', import.meta.url).href;
 env.allowLocalModels = false;
@@ -27,6 +27,13 @@ M.tone = async (text) => {
   const r = toTone(text, rank(q, 'emotion', text), rank(q, 'attitude', text));
   M.cache.set(text, r);
   return r;
+};
+// the other person's message → emotion, attitude tags, reply suggestions (exactly what the extension shows)
+M.reading = async (text) => {
+  await M.load();
+  if (!M.ready) return null;
+  const q = await M.embed(text);
+  return toReading(text, rank(q, 'emotion', text), rank(q, 'attitude', text));
 };
 // start downloading shortly after the page opens, so it's ready by the time you type
 setTimeout(M.load, 1500);
