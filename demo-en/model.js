@@ -24,7 +24,7 @@ M.load = () => M.loading ||= (async () => {
 M.tone = async (text) => {
   if (M.cache.has(text)) return M.cache.get(text);
   const q = await M.embed(text);
-  const r = toTone(text, rank(q, 'emotion'), rank(q, 'attitude'));
+  const r = toTone(text, rank(q, 'emotion', text), rank(q, 'attitude', text));
   M.cache.set(text, r);
   return r;
 };
