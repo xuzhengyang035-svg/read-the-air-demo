@@ -69,8 +69,14 @@ function startScene(n, hold) {
   input.focus();
 }
 
-// ───────── How what you're typing might read (simple keyword check, for the demo) ─────────
+// ───────── How what you're typing might read ─────────
+// Uses the extension's real local model (model.js) once it has loaded; until then, a simple keyword check.
 function toneOf(t) {
+  const M = window.LocalModel;
+  if (M && M.cache.has(t)) return M.cache.get(t);
+  return keywordTone(t);
+}
+function keywordTone(t) {
   const s = t.toLowerCase();
   if (/who are you|defending|so annoying|shut up/.test(s)) return { emotion: '生气', note: 'This might come across as sharp.' };
   if (/a bit much|too far/.test(s)) return { emotion: '生气', note: 'This might make them feel worse.' };
@@ -82,11 +88,23 @@ function toneOf(t) {
   if (s.includes('?')) return { emotion: '疑问', note: '' };
   return { emotion: '平静', note: '' };
 }
-let toneTimer = 0;
+let toneTimer = 0, toneText = '';
 function setTone(text) {
   clearTimeout(toneTimer);
-  toneTimer = setTimeout(() => PR.set('session', { tone: text.trim() ? { engine: 'demo', text: text.trim(), ...toneOf(text.trim()) } : null }), text ? 400 : 0);
+  toneText = text;
+  toneTimer = setTimeout(async () => {
+    const t = text.trim();
+    if (!t) return PR.set('session', { tone: null });
+    const M = window.LocalModel;
+    let r;
+    if (M && M.ready) { try { r = { engine: 'local', ...(await M.tone(t)) }; } catch (e) { console.warn(e); } }
+    else if (M) M.load();
+    if (!r) r = { engine: 'demo', ...keywordTone(t) };
+    if (toneText === text) PR.set('session', { tone: { text: t, ...r } });
+  }, text ? 400 : 0);
 }
+// when the model finishes loading, re-read whatever is in the box
+window.addEventListener('localmodelready', () => { if (toneText.trim()) setTone(toneText); });
 
 // ───────── Drafts: saved once when you finish deleting (same logic as the extension) ─────────
 const tr = { peak: '', last: '', deleting: false, composing: false, idle: 0 };
