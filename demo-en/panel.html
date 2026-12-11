@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../extension/sidepanel/sidepanel.css">
+<title>Read the Air</title>
+</head>
+<body>
+<script>
+// Put the real extension side panel inside the demo: a fake chrome.* API, with data kept in the outer demo page (window.parent.PR)
+(function boot() {
+if (!window.parent.PR) return setTimeout(boot, 50);
+const PR = window.parent.PR;
+const area = (a) => ({
+  get: async (k) => (typeof k === 'string' ? [k] : k).reduce((o, x) => (o[x] = PR.store[a][x], o), {}),
+  set: async (o) => PR.set(a, o),
+});
+window.chrome = {
+  storage: { local: area('local'), session: area('session'), onChanged: { addListener: (l) => PR.listeners.push(l) } },
+  tabs: { query: async () => [{ url: PR.url }], onActivated: { addListener() {} }, create: (o) => window.open(o.url) },
+  runtime: {
+    sendMessage: async (m) => {
+      if (m.type === 'toTab') PR.toTab(m.payload);          // clicking a suggestion → fills the chat box on the left
+      if (m.type === 'tone') PR.tone(m.text);
+      if (m.type === 'reflect') return null;
+      return null;
+    },
+    getURL: (p) => new URL('../extension/' + p, location.href).href,
+  },
+};
+// load the side panel's markup, then its scripts
+fetch('../extension/sidepanel/sidepanel.html').then(r => r.text()).then(t => {
+  document.body.insertAdjacentHTML('beforeend', t.split('<body>')[1].split('<script')[0]);
+  const m = document.createElement('script'); m.src = '../extension/vendor/matter.min.js';
+  m.onload = () => { const s = document.createElement('script'); s.type = 'module'; s.src = '../extension/sidepanel/sidepanel.js'; document.body.appendChild(s); };
+  document.body.appendChild(m);
+});
+})();
+</script>
+</body>
+</html>

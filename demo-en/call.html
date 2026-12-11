@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice call · Read the Air demo</title>
+<link rel="stylesheet" href="../extension/content.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; font-family: "Inter Tight", "Segoe UI", sans-serif; background: #1c2026; }
+  /* Voice call page */
+  .call { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #e9e3d7;
+    background: radial-gradient(ellipse at 50% 40%, #3a3f47 0%, #262a31 60%, #1d2026 100%); overflow: hidden; }
+  .top { position: absolute; left: 0; right: 0; top: 0; padding: 18px 26px; display: flex; justify-content: space-between; font-size: 14px; color: #9aa0a8; }
+  .ava { width: 190px; height: 190px; border-radius: 50%; background: #6a717b; display: grid; place-items: center; font: 500 64px "Inter Tight"; color: #eef0f2; position: relative; }
+  .ava::before, .ava::after { content: ""; position: absolute; inset: -14px; border-radius: 50%; border: 2px solid rgba(233,227,215,.35); opacity: 0; }
+  .call.ringing .ava::before, .call.talk .ava::before { animation: wave 1.6s ease-out infinite; }
+  .call.ringing .ava::after, .call.talk .ava::after { animation: wave 1.6s ease-out .8s infinite; }
+  @keyframes wave { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(1.45); } }
+  .name { margin-top: 34px; font: 500 34px "Inter Tight"; }
+  .status { margin-top: 8px; font: 400 18px "Inter Tight"; color: #a9afb7; min-height: 24px; }
+  .ctrls { position: absolute; bottom: 70px; display: flex; gap: 34px; }
+  .btn { width: 74px; height: 74px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: #4a5059; color: #fff; }
+  .btn svg { width: 30px; height: 30px; fill: currentColor; }
+  .btn.green { background: #3fae68; } .btn.red { background: #d6452f; }
+  .btn small { position: absolute; margin-top: 110px; font: 400 14px "Inter Tight"; color: #a9afb7; }
+  .call .pr-strip { bottom: 190px; }
+  /* Frame imitating Chrome's side panel (same as the text demo) */
+  .side { width: 400px; flex: none; display: flex; flex-direction: column; background: #dfe6f3; border-left: 1px solid #cfd6e3; }
+  .side .bar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; font: 15px "Segoe UI", sans-serif; color: #202124; }
+  .side .bar img { width: 22px; height: 22px; border-radius: 5px; }
+  .side .bar i { width: 22px; height: 22px; border-radius: 4px; background: #5f6368; color: #fff; font: 600 13px sans-serif; font-style: normal; display: grid; place-items: center; }
+  .side iframe { flex: 1; border: 0; margin: 0 10px 10px; border-radius: 12px; background: #17191e; }
+  /* Fake cursor for screen recording */
+  #fakeCursor { position: fixed; left: 0; top: 0; width: 22px; height: 22px; z-index: 2147483647; pointer-events: none; transform: translate(-3px, -2px); display: none; }
+  body.rec #fakeCursor { display: block; } body.rec #fakeCursor.off { display: none; }
+</style>
+</head>
+<body>
+<section class="call" id="call">
+  <div class="top"><span>Voice call</span><span id="clock">23:10</span></div>
+  <div class="ava">B</div>
+  <div class="name">B</div>
+  <div class="status" id="status"></div>
+  <div class="ctrls" id="ctrls"></div>
+</section>
+<aside class="side"><div class="bar"><img src="../extension/icons/icon-48.png" alt="">Read the Air</div><iframe id="panel" src="call-panel.html"></iframe></aside>
+<svg id="fakeCursor" class="off" viewBox="0 0 24 24"><path d="M4 2.5v17.2l4.6-4.3 3 6.6 2.7-1.2-3-6.5h6.3Z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>
+<script>
+// ───────── Reading for each of their lines (English, same format as the extension backend) ─────────
+const READ = {
+  'Hey, are you busy? I’m kind of upset today. Can I talk to you?': { emotion: '生气', guess: 'irritated', also: 'or in need of someone to talk to', tags: ['wants to be heard'],
+    suggestions: ['What happened? Take your time.', 'I’m here, tell me.', 'I’m in the middle of homework, can I call you back in ten minutes?'] },
+  'It’s just that everything piled up today. Nobody in my group did anything. I ended up doing all of it.': { emotion: '生气', guess: 'wronged', also: 'or completely worn out', tags: ['seeking agreement'],
+    suggestions: ['That’s so unfair.', 'Did you tell them?', 'You did most of the work.'] },
+  'And then the teacher said it wasn’t good enough.': { emotion: '伤心', guess: 'let down', also: 'or feeling their effort went unseen', tags: ['needs comfort'],
+    suggestions: ['You did most of the work.', 'The teacher probably doesn’t know how much you did.', 'Don’t take it too hard.'] },
+  'Not really… I didn’t want it to sound like I was blaming everyone.': { emotion: '焦虑', guess: 'conflicted', also: 'or worried about seeming unfair', tags: ['needs reassurance'],
+    suggestions: ['That’s not blaming, that’s just the truth.', 'Maybe talk to the teacher tomorrow.', 'It makes sense you held back.'] },
+  'Yeah… maybe I will.': { emotion: '平静', guess: 'thinking it over', also: 'or starting to calm down', tags: ['coming around'],
+    suggestions: ['Are you feeling a bit better now?', 'I can help you figure out what to say.', 'You’ll feel better once it’s said.'] },
+  'Yeah, a lot better. Thank you for listening. I’ll let you go.': { emotion: '开心', guess: 'relieved', also: 'or ready to wrap up', tags: ['thanking', 'wants to end the chat'],
+    suggestions: ['Okay, get some rest.', 'Good night, tomorrow will be better.', 'Call me anytime.'] },
+};
+
+// ───────── Two audio streams: them = tab audio, A = microphone; both also played through the speakers ─────────
+const ctx = new AudioContext();
+const dst = { them: ctx.createMediaStreamDestination(), me: ctx.createMediaStreamDestination() };
+const bufs = {};
+async function load(n) { if (!bufs[n]) bufs[n] = await ctx.decodeAudioData(await (await fetch('audio/' + n + '.wav')).arrayBuffer()); return bufs[n]; }
+
+// ───────── Fake chrome API for the extension ─────────
+const listeners = [];
+window.PR = {
+  url: 'https://call.example/b', listeners: [],
+  store: { local: { drafts: [], burned: 0 }, session: {} },
+  set(area, o) { const ch = {}; for (const k in o) ch[k] = { oldValue: this.store[area][k], newValue: o[k] }; Object.assign(this.store[area], o); this.listeners.forEach(l => { try { l(ch, area); } catch (e) { console.warn(e); } }); },
+  stream: async (kind) => dst[kind].stream,
+  toTab: (payload) => listeners.forEach(f => f(payload)),
+  tone() {},
+  reading: (m) => READ[m] || { emotion: '平静', guess: 'calm', also: '', tags: [], suggestions: [] },
+};
+window.chrome = { runtime: { sendMessage: async () => {}, onMessage: { addListener: (f) => listeners.push(f) }, getURL: (p) => '../extension/' + p } };
+
+// ───────── Call screen ─────────
+const $ = (s) => document.querySelector(s);
+const ICON = {
+  phone: '<path d="M6.6 4.5 9 7.2c.4.5.4 1.2 0 1.7l-1.2 1.4a11 11 0 0 0 5.9 5.9l1.4-1.2c.5-.4 1.2-.4 1.7 0l2.7 2.4c.5.5.5 1.2 0 1.7l-1.3 1.3c-.8.8-2 1-3 .6A17 17 0 0 1 4.4 9.2c-.4-1-.2-2.2.6-3l1.3-1.3c.1-.1.2-.3.3-.4Z"/>',
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-6 9h2a4 4 0 0 0 8 0h2a6 6 0 0 1-5 5.9V21h-2v-3.1A6 6 0 0 1 6 12Z"/>',
+  spk: '<path d="M4 9v6h4l5 4V5L8 9H4Zm12.5 3a4.5 4.5 0 0 0-2-3.7v7.4a4.5 4.5 0 0 0 2-3.7Z"/>',
+};
+const btn = (id, cls, icon, label, rot) => `<button class="btn ${cls}" id="${id}"><svg viewBox="0 0 24 24" style="${rot ? 'transform:rotate(135deg)' : ''}">${ICON[icon]}</svg><small>${label}</small></button>`;
+let t0 = 0, timer = 0;
+function state(s) {
+  const c = $('#call'); c.classList.toggle('ringing', s === 'ringing');
+  if (s === 'ringing') { $('#status').textContent = 'Incoming voice call…'; $('#ctrls').innerHTML = btn('decline', 'red', 'phone', 'Decline', true) + btn('accept', 'green', 'phone', 'Accept'); }
+  if (s === 'live') {
+    t0 = Date.now(); clearInterval(timer);
+    timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('#status').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }, 250);
+    $('#ctrls').innerHTML = btn('mute', '', 'mic', 'Mute') + btn('spk', '', 'spk', 'Speaker') + btn('hang', 'red', 'phone', 'End', true);
+  }
+  if (s === 'ended') { clearInterval(timer); $('#status').textContent = 'Call ended'; $('#ctrls').innerHTML = ''; c.classList.remove('talk'); }
+}
+
+// interface used by the screen-recording script
+let ringSrc = null;
+window.CALL = {
+  ring: async () => { state('ringing'); await ctx.resume(); const b = await load('ring'); ringSrc = ctx.createBufferSource(); ringSrc.buffer = b; ringSrc.connect(ctx.destination); ringSrc.start(); return b.duration; },
+  answer: () => { if (ringSrc) try { ringSrc.stop(); } catch {} state('live'); },
+  // who = 'b' (them, into tab audio) or 'a' (you, into the microphone); returns the line's length in seconds
+  play: async (clip, who) => {
+    await ctx.resume(); const b = await load(clip); const s = ctx.createBufferSource(); s.buffer = b;
+    s.connect(dst[who === 'b' ? 'them' : 'me']); s.connect(ctx.destination);
+    if (who === 'b') { $('#call').classList.add('talk'); s.onended = () => $('#call').classList.remove('talk'); }
+    s.start(); return b.duration;
+  },
+  end: () => state('ended'),
+  face: (label) => PR.set('session', { face: { label, score: .7, t: Date.now() } }),
+  preload: async () => { for (const n of ['ring', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6']) await load(n); },
+};
+state('idle'); $('#status').textContent = '';
+
+// fake cursor: draws movement in both the main page and the side panel
+if (/[?&]rec=1/.test(location.search)) {
+  document.body.classList.add('rec');
+  const cur = $('#fakeCursor'), fr = $('#panel');
+  const put = (x, y) => { cur.style.left = x + 'px'; cur.style.top = y + 'px'; cur.classList.remove('off'); };
+  document.addEventListener('mousemove', (e) => put(e.clientX, e.clientY), true);
+  setInterval(() => { try { const d = fr.contentDocument; if (!d || d.__hooked) return; d.__hooked = true; d.addEventListener('mousemove', (e) => { const r = fr.getBoundingClientRect(); put(r.left + e.clientX, r.top + e.clientY); }, true); } catch (e) {} }, 500);
+}
+</script>
+<script src="../extension/content.js"></script>
+</body>
+</html>

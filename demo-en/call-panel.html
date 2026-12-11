@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../extension/sidepanel/sidepanel.css">
+<title>Read the Air</title>
+</head>
+<body>
+<script>
+// Put the real extension side panel inside the demo: a fake chrome.* API, with data kept in the outer demo page (window.parent.PR)
+(function boot() {
+if (!window.parent.PR) return setTimeout(boot, 50);
+const PR = window.parent.PR;
+const area = (a) => ({
+  get: async (k) => (typeof k === 'string' ? [k] : k).reduce((o, x) => (o[x] = PR.store[a][x], o), {}),
+  set: async (o) => PR.set(a, o),
+});
+// Simulator: microphone = your lines, tab audio = their lines (both played by the outer page)
+navigator.mediaDevices.getUserMedia = async (c) => PR.stream(c && c.audio && c.audio.mandatory ? 'them' : 'me');
+// The simulator plays the audio itself, so skip the step where the extension plays tab audio back (avoids hearing each line twice)
+const _connect = AudioNode.prototype.connect;
+AudioNode.prototype.connect = function (target, ...rest) {
+  if (this instanceof MediaStreamAudioSourceNode && target instanceof AudioDestinationNode) return target;
+  return _connect.call(this, target, ...rest);
+};
+// Readings come from the English prepared by the outer page (no backend needed); all backend requests are treated as offline
+const _fetch = window.fetch;
+window.fetch = async (u, o) => {
+  const url = String(u);
+  if (url.includes('/analyze')) { const m = JSON.parse(o.body).message; return new Response(JSON.stringify({ engine: 'claude', ...PR.reading(m) })); }
+  if (url.includes('/tone')) return new Response(JSON.stringify({ engine: 'claude', emotion: '平静', note: '' }));
+  if (url.includes('/health')) return new Response(JSON.stringify({ ok: true, engine: 'claude', stt: 'ready' }));
+  if (url.includes('/transcribe')) { await new Promise(r => setTimeout(r, 1500)); return new Response(JSON.stringify({ text: '' })); }   // take a moment like a real transcription, so the "…" doesn't just flash
+  if (url.includes('localhost:8765')) throw new Error('offline');
+  return _fetch(u, o);
+};
+window.SpeechRecognition = window.webkitSpeechRecognition = class { start() {} stop() {} abort() {} };
+setInterval(() => { const n = document.querySelector('#callNote'); if (n) n.textContent = ''; }, 50);   // hide hints like "backend not running"
+window.chrome = {
+  storage: { local: area('local'), session: area('session'), onChanged: { addListener: (l) => PR.listeners.push(l) } },
+  tabCapture: { getMediaStreamId: async () => 'sim' },
+  tabs: { query: async () => [{ id: 1, url: PR.url, title: 'Video call' }], onActivated: { addListener() {} }, create: (o) => window.open(o.url) },
+  runtime: {
+    sendMessage: async (m) => {
+      if (m.type === 'toTab') PR.toTab(m.payload);          // clicking a suggestion → fills the chat box on the left
+      if (m.type === 'tone') PR.tone(m.text);
+      if (m.type === 'reflect') return null;
+      return null;
+    },
+    getURL: (p) => new URL('../extension/' + p, location.href).href,
+  },
+};
+// load the side panel's markup, then its scripts
+fetch('../extension/sidepanel/sidepanel.html').then(r => r.text()).then(t => {
+  document.body.insertAdjacentHTML('beforeend', t.split('<body>')[1].split('<script')[0]);
+  const m = document.createElement('script'); m.src = '../extension/vendor/matter.min.js';
+  m.onload = () => { const s = document.createElement('script'); s.type = 'module'; s.src = '../extension/sidepanel/sidepanel.js'; document.body.appendChild(s); };
+  document.body.appendChild(m);
+});
+})();
+</script>
+</body>
+</html>
